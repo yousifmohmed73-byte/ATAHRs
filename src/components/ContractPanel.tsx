@@ -1,22 +1,23 @@
 "use client";
 import {useEffect,useState} from "react";
-import {addDoc,collection,onSnapshot,query,where,serverTimestamp,QueryDocumentSnapshot,DocumentData} from "firebase/firestore";
-import {db} from "@/lib/firebase";
-export default function Requests({uid,extra}:{uid?:string;extra?:(id:string,data:DocumentData)=>React.ReactNode}){
-const [list,setList]=useState<QueryDocumentSnapshot[]>([]);const [msg,setMsg]=useState("");const [busy,setBusy]=useState(false);
-useEffect(()=>{const c=collection(db,"projectRequests");
-return onSnapshot(uid?query(c,where("customerId","==",uid)):c,s=>setList(s.docs),()=>setMsg("تعذر تحميل الطلبات."))},[uid]);
-async function send(e:React.FormEvent<HTMLFormElement>){e.preventDefault();const form=e.currentTarget;setBusy(true);
-try{await addDoc(collection(db,"projectRequests"),{...Object.fromEntries(new FormData(form)),customerId:uid,status:"new",createdAt:serverTimestamp()});form.reset();setMsg("تم إرسال الطلب.")}
-catch{setMsg("لم يُرسل الطلب. حاول مرة أخرى.")}setBusy(false)}
-return <>{uid&&<form onSubmit={send} className="card space-y-3">
-<input name="name" className="input" placeholder="اسم المشروع" required maxLength={100}/>
-<select name="type" className="input [&>option]:text-navy">{["موقع تعريفي","متجر إلكتروني","موقع تعليمي","منصة إلكترونية","نظام إدارة","لوحة تحكم","موقع شخصي","مشروع مخصص"].map(t=><option key={t}>{t}</option>)}</select>
-<textarea name="description" className="input" rows={4} placeholder="الوصف والصفحات والمميزات المطلوبة" required maxLength={5000}/>
-<input name="budget" className="input" placeholder="الميزانية المتوقعة" maxLength={50}/>
-<label className="block text-sm">موعد التسليم<input name="deadline" type="date" className="input"/></label>
-<button className="btn" disabled={busy}>إرسال الطلب</button></form>}
-<p role="status">{msg}</p>
-<h2 className="font-bold">{uid?"طلباتي":"طلبات العملاء"} ({list.length})</h2>
-{list.length===0&&<p className="text-white/60">لا توجد طلبات بعد.</p>}
-{list.map(d=>{const r=d.data();return <article key={d.id} className="card"><b>{r.name}</b> <span className="text-violet">{r.type}</span><p className="mt-2 whitespace-pre-wrap text-white/70">{r.description}</p><p className="text-sm">الميزانية: {r.budget||"غير محددة"} | التسليم: {r.deadline||"غير محدد"}</p>{extra?.(d.id,r)}</article>})}</>}
+import {doc,onSnapshot,setDoc,updateDoc,serverTimestamp,DocumentData} from "firebase/firestore";
+import {db,auth} from "@/lib/firebase";
+import {money} from "@/lib/data";
+
+export default function ContractPanel({id,p,admin}:{id:string;p:DocumentData;admin:boolean}){
+ const [contract,setContract]=useState<DocumentData|null>(null);
+ const [ready,setReady]=useState(false);const [msg,setMsg]=useState("");const [busy,setBusy]=useState(false);
+ useEffect(()=>onSnapshot(doc(db,"contracts",id),s=>{setContract(s.exists()?s.data():null);setReady(true)},()=>{setMsg("تعذر تحميل العقد.");setReady(true)}),[id]);
+ async function create(e:React.FormEvent<HTMLFormElement>){e.preventDefault();const f=Object.fromEntries(new FormData(e.currentTarget)) as Record<string,string>;
+  if(contract?.status==="accepted")return setMsg("العقد المعتمد لا يمكن استبداله؛ أنشئ ملحقًا موثقًا.");
+  setBusy(true);try{await setDoc(doc(db,"contracts",id),{projectId:id,customerId:p.customerId,customerName:p.customerName,projectName:p.name,price:p.price,currency:"EGP",scope:f.scope,deliverables:f.deliverables,duration:f.duration,paymentTerms:f.paymentTerms,revisions:f.revisions,warranty:f.warranty,status:"sent",createdBy:auth.currentUser?.uid,createdAt:serverTimestamp(),sentAt:serverTimestamp()});setMsg("تم إرسال العقد للعميل.")}catch{setMsg("تعذر إرسال العقد. راجع صلاحيات Firebase.")}finally{setBusy(false)}}
+ async function answer(status:"accepted"|"rejected"){if(!confirm(status==="accepted"?"هل توافق على العقد؟":"هل تريد رفض العقد؟"))return;setBusy(true);try{await updateDoc(doc(db,"contracts",id),{status,respondedAt:serverTimestamp(),respondedBy:auth.currentUser?.uid});setMsg(status==="accepted"?"تم تسجيل موافقتك.":"تم تسجيل رفض العقد.")}catch{setMsg("تعذر تسجيل الرد.")}finally{setBusy(false)}}
+ if(!ready)return <section className="card">جارٍ تحميل العقد…</section>;
+ return <section className="card space-y-3"><h2 className="font-bold text-lg">العقد والاتفاق</h2>
+ {!contract&&admin&&<form onSubmit={create} className="space-y-2"><p className="text-sm text-white/70">إنشاء عقد مرتبط بالمشروع والعميل. راجع البنود قبل الإرسال.</p><textarea name="scope" className="input" placeholder="نطاق العمل بالتفصيل" required maxLength={5000}/><textarea name="deliverables" className="input" placeholder="التسليمات المتفق عليها" required maxLength={3000}/><input name="duration" className="input" placeholder="مدة التنفيذ" required maxLength={100}/><textarea name="paymentTerms" className="input" placeholder="شروط ومواعيد الدفع" required maxLength={2000}/><input name="revisions" className="input" placeholder="عدد التعديلات المشمولة" required maxLength={100}/><textarea name="warranty" className="input" placeholder="الضمان والدعم بعد التسليم" required maxLength={2000}/><button className="btn" disabled={busy}>إرسال العقد للعميل</button></form>}
+ {contract&&<div className="space-y-2"><p><b>المشروع:</b> {contract.projectName}</p><p><b>العميل:</b> {contract.customerName}</p><p><b>قيمة العقد:</b> {money(contract.price)}</p><p><b>نطاق العمل:</b></p><p className="whitespace-pre-wrap">{contract.scope}</p><p><b>التسليمات:</b></p><p className="whitespace-pre-wrap">{contract.deliverables}</p><p><b>المدة:</b> {contract.duration}</p><p><b>شروط الدفع:</b></p><p className="whitespace-pre-wrap">{contract.paymentTerms}</p><p><b>التعديلات:</b> {contract.revisions}</p><p><b>الضمان والدعم:</b></p><p className="whitespace-pre-wrap">{contract.warranty}</p><p className="text-violet">الحالة: {({sent:"بانتظار موافقة العميل",accepted:"تمت الموافقة",rejected:"مرفوض"} as Record<string,string>)[contract.status]??contract.status}</p>
+ {contract.status==="sent"&&!admin&&<div className="flex flex-wrap gap-2"><button className="btn" disabled={busy} onClick={()=>answer("accepted")}>أوافق على العقد</button><button disabled={busy} onClick={()=>answer("rejected")}>رفض العقد</button></div>}
+ {contract.status==="accepted"&&<p className="text-sm">تم تسجيل الموافقة. أي تغيير في الاتفاق يحتاج ملحقًا جديدًا موثقًا.</p>}
+ </div>}
+ <p role="status" className="text-sm">{msg}</p></section>
+}
