@@ -1,3 +1,4 @@
+
 "use client";
 import {useState} from "react";
 import {addDoc,collection,doc,updateDoc,serverTimestamp} from "firebase/firestore";
@@ -10,7 +11,10 @@ const tasks=useRows("tasks"),projects=useRows("projects");const [msg,setMsg]=use
 const today=new Date().toLocaleDateString("en-CA");
 const current=tasks.rows.find(t=>t.id===editing)?.data;
 async function add(e:React.FormEvent<HTMLFormElement>){e.preventDefault();const form=e.currentTarget;
-const f=Object.fromEntries(new FormData(form)) as Record<string,string>;
+const f:Record<string,string>={};
+new FormData(form).forEach((value,key)=>{
+f[key]=String(value);
+});
 if(f.start&&f.start>f.due)return setMsg("تاريخ البداية بعد تاريخ التسليم.");
 try{if(editing)await updateDoc(doc(db,"tasks",editing),f);else await addDoc(collection(db,"tasks"),{...f,status:states[0],createdAt:serverTimestamp()});form.reset();setEditing("");setMsg("تم الحفظ.")}catch{setMsg("لم يتم الحفظ.")}}
 return <><form key={editing} onSubmit={add} className="card space-y-2"><input name="title" className="input" placeholder="اسم المهمة" defaultValue={current?.title} required/>
