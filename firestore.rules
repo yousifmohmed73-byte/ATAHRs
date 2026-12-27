@@ -1,0 +1,167 @@
+
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function admin() { return request.auth != null && (request.auth.uid == '2iITWpzO5UTqNBYKGkyBdeLGtxz2'
+      || get(/databases/$(db)/documents/users/$(request.auth.uid)).data.role == 'admin'); }
+    match /users/{uid} {
+      allow read: if request.auth != null && (request.auth.uid == uid || admin());
+      allow create: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name','phone','company','email','role','createdAt'])
+        && request.resource.data.role == 'client'
+        && request.resource.data.email == request.auth.token.email;
+      allow update: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','phone','company']);
+    }
+    match /quotes/{id} {
+      function valid() { let d = request.resource.data; return admin() && d.status == 'sent' && d.createdBy == request.auth.uid
+        && d.price is int && d.price > 0 && d.validUntil is timestamp
+        && d.customerId == get(/databases/$(db)/documents/projectRequests/$(id)).data.customerId; }
+      function answer() { let d = request.resource.data; return request.auth != null && resource.data.customerId == request.auth.uid
+        && resource.data.status == 'sent' && request.time < resource.data.validUntil
+        && d.diff(resource.data).affectedKeys().hasOnly(['status','respondedAt']) && d.respondedAt == request.time
+        && (d.status == 'rejected' || (d.status == 'accepted' && existsAfter(/databases/$(db)/documents/projects/$(id)))); }
+      allow read: if request.auth != null && (resource.data.customerId == request.auth.uid || admin());
+      allow create: if valid();
+      allow update: if (resource.data.status != 'accepted' && valid()) || answer();
+    }
+    match /revisions/{id} {
+      allow read: if request.auth != null && (resource.data.customerId == request.auth.uid || admin());
+      allow create: if request.auth != null && request.resource.data.customerId == request.auth.uid
+        && get(/databases/$(db)/documents/projects/$(request.resource.data.projectId)).data.customerId == request.auth.uid
+        && get(/databases/$(db)/documents/projects/$(request.resource.data.projectId)).data.status == 'client_review'
+        && request.resource.data.text is string && request.resource.data.text.size() <= 2000;
+    }
+    match /reviews/{id} {
+      allow read: if request.auth != null && (resource.data.customerId == request.auth.uid || admin());
+      allow create: if request.auth != null && request.resource.data.customerId == request.auth.uid
+        && request.resource.data.projectId == id
+        && get(/databases/$(db)/documents/projects/$(id)).data.customerId == request.auth.uid
+        && get(/databases/$(db)/documents/projects/$(id)).data.status == 'completed'
+        && request.resource.data.rating is int && request.resource.data.rating >= 1 && request.resource.data.rating <= 5
+        && request.resource.data.comment is string && request.resource.data.comment.size() <= 1000;
+    }
+    match /projects/{id} {
+      allow update: if request.auth != null && resource.data.customerId == request.auth.uid
+        && resource.data.status == 'client_review'
+        && request.resource.data.status in ['completed','in_progress']
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','progress','updatedAt'])
+        && (request.resource.data.progress == resource.data.progress
+          || (request.resource.data.status == 'completed' && request.resource.data.progress == 100));
+      allow read: if request.auth != null && (resource.data.customerId == request.auth.uid || admin());
+      allow create: if request.auth != null
+        && get(/databases/$(db)/documents/quotes/$(id)).data.status == 'sent'
+        && getAfter(/databases/$(db)/documents/quotes/$(id)).data.status == 'accepted'
+        && request.resource.data.keys().hasOnly(['customerId','customerName','name','price','status','progress','approvedAt'])
+        && request.resource.data.customerId == request.auth.uid
+        && request.resource.data.customerId == get(/databases/$(db)/documents/quotes/$(id)).data.customerId
+        && request.resource.data.customerName == get(/databases/$(db)/documents/quotes/$(id)).data.customerName
+        && request.resource.data.name == get(/databases/$(db)/documents/quotes/$(id)).data.projectName
+        && request.resource.data.price == get(/databases/$(db)/documents/quotes/$(id)).data.price
+        && request.resource.data.status == 'in_progress' && request.resource.data.progress == 0
+        && request.resource.data.approvedAt == request.time;
+      allow update: if admin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','progress','updatedAt','assignee','dueDate','previewUrl','clientNote','phases'])
+        && request.resource.data.status in ['in_progress','client_review','completed','paused','cancelled']
+        && request.resource.data.progress is int && request.resource.data.progress >= 0 && request.resource.data.progress <= 100;
+    }
+    match /transactions/{id} {
+      allow read: if request.auth != null && (resource.data.customerId == request.auth.uid || admin());
+      allow create: if admin() && request.resource.data.createdBy == request.auth.uid && request.resource.data.amount is int
+        && ((request.resource.data.amount > 0 && !('reversalOf' in request.resource.data)
+          && request.resource.data.customerId == get(/databases/$(db)/documents/projects/$(request.resource.data.projectId)).data.customerId)
+        || (id == 'rev_' + request.resource.data.reversalOf
+          && get(/databases/$(db)/documents/transactions/$(request.resource.data.reversalOf)).data.amount > 0
+          && request.resource.data.amount == -get(/databases/$(db)/documents/transactions/$(request.resource.data.reversalOf)).data.amount
+          && request.resource.data.projectId == get(/databases/$(db)/documents/transactions/$(request.resource.data.reversalOf)).data.projectId
+          && request.resource.data.customerId == get(/databases/$(db)/documents/transactions/$(request.resource.data.reversalOf)).data.customerId));
+    }
+    match /expenses/{id} {
+      allow read: if admin();
+      allow create: if admin() && request.resource.data.createdBy == request.auth.uid && request.resource.data.amount is int
+        && ((request.resource.data.amount > 0 && !('reversalOf' in request.resource.data))
+        || (id == 'rev_' + request.resource.data.reversalOf
+          && get(/databases/$(db)/documents/expenses/$(request.resource.data.reversalOf)).data.amount > 0
+          && request.resource.data.amount == -get(/databases/$(db)/documents/expenses/$(request.resource.data.reversalOf)).data.amount));
+    }
+    match /profitDistributions/{id} {
+      allow read: if admin();
+      allow create: if admin() && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.amount is int && request.resource.data.amount > 0;
+    }
+    match /settings/contact { allow read: if true; allow write: if admin(); }
+    match /withdrawals/{id} {
+      allow read: if admin();
+      allow create: if admin() && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.amount is int && request.resource.data.amount > 0
+        && request.resource.data.person in ['youssef','partner'];
+    }
+    match /clientNotes/{id} { allow read, create: if admin(); }
+    match /clientMeta/{id} { allow read, create, update: if admin(); }
+    match /tickets/{id} {
+      allow read: if request.auth != null && (resource.data.customerId == request.auth.uid || admin());
+      allow create: if request.auth != null && request.resource.data.customerId == request.auth.uid
+        && get(/databases/$(db)/documents/projects/$(request.resource.data.projectId)).data.customerId == request.auth.uid
+        && get(/databases/$(db)/documents/projects/$(request.resource.data.projectId)).data.status == 'completed'
+        && request.resource.data.status == 'new' && request.resource.data.coverage == 'review'
+        && request.resource.data.description is string && request.resource.data.description.size() <= 2000;
+      allow update: if admin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','coverage','updatedAt']);
+    }
+    match /meetings/{id} { allow read, create, delete: if admin(); }
+    match /portfolio/{id} { allow read: if true; allow create, delete: if admin(); }
+    match /settings/payment { allow read: if request.auth != null; allow write: if admin(); }
+    match /paymentProofs/{id} {
+      allow read: if request.auth != null && (resource.data.customerId == request.auth.uid || admin());
+      allow create: if request.auth != null && request.resource.data.customerId == request.auth.uid
+        && get(/databases/$(db)/documents/projects/$(request.resource.data.projectId)).data.customerId == request.auth.uid
+        && request.resource.data.keys().hasOnly(['projectId','customerId','amount','reference','status','createdAt'])
+        && request.resource.data.amount is int && request.resource.data.amount > 0
+        && request.resource.data.reference is string && request.resource.data.reference.size() <= 100
+        && request.resource.data.status == 'pending';
+      allow update: if admin() && resource.data.status == 'pending'
+        && request.resource.data.status in ['accepted','rejected']
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reviewedBy','reviewedAt']);
+    }
+    match /settings/ledger { allow read, write: if admin(); }
+    match /tasks/{id} { allow read, create, update: if admin(); }
+    match /messages/{id} {
+      allow read: if request.auth != null && (resource.data.customerId == request.auth.uid || admin());
+      allow create: if request.auth != null && request.resource.data.senderId == request.auth.uid
+        && request.resource.data.customerId == get(/databases/$(db)/documents/projects/$(request.resource.data.projectId)).data.customerId
+        && (request.resource.data.customerId == request.auth.uid || admin())
+        && request.resource.data.text is string && request.resource.data.text.size() <= 2000
+        && request.resource.data.createdAt == request.time;
+    }
+    match /contracts/{id} {
+      allow read: if request.auth != null && (resource.data.customerId == request.auth.uid || admin());
+      allow create: if admin()
+        && request.resource.data.projectId == id
+        && request.resource.data.customerId == get(/databases/$(db)/documents/projects/$(id)).data.customerId
+        && request.resource.data.price == get(/databases/$(db)/documents/projects/$(id)).data.price
+        && request.resource.data.status == 'sent'
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.scope is string && request.resource.data.scope.size() <= 5000
+        && request.resource.data.deliverables is string && request.resource.data.deliverables.size() <= 3000;
+      allow update: if request.auth != null
+        && resource.data.customerId == request.auth.uid
+        && resource.data.status == 'sent'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','respondedAt','respondedBy'])
+        && request.resource.data.status in ['accepted','rejected']
+        && request.resource.data.respondedBy == request.auth.uid;
+      allow update: if admin() && resource.data.status != 'accepted'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['scope','deliverables','duration','paymentTerms','revisions','warranty','status','sentAt','createdAt','createdBy'])
+        && request.resource.data.status == 'sent';
+      allow delete: if false;
+    }
+    match /projectRequests/{id} {
+      allow read: if request.auth != null && (resource.data.customerId == request.auth.uid || admin());
+      allow create: if request.auth != null
+        && request.resource.data.customerId == request.auth.uid
+        && request.resource.data.status == 'new'
+        && request.resource.data.keys().hasOnly(['name','type','description','budget','deadline','customerId','status','createdAt'])
+        && request.resource.data.name is string && request.resource.data.name.size() <= 100
+        && request.resource.data.description is string && request.resource.data.description.size() <= 5000;
+    }
+  }
+}
