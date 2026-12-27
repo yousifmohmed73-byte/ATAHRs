@@ -1,3 +1,4 @@
+
 "use client";
 import {useEffect,useState} from "react";
 import {useParams} from "next/navigation";
@@ -14,7 +15,13 @@ function View({id,project,uid}:{id:string;project:DocumentData;uid:string}){
 const [p,setP]=useState(project);const [admin,setAdmin]=useState(uid===OWNER_UID);const [msg,setMsg]=useState("");
 useEffect(()=>{getDoc(doc(db,"users",uid)).then(s=>{if(s.data()?.role==="admin")setAdmin(true)}).catch(()=>{})},[uid]);
 useEffect(()=>onSnapshot(doc(db,"projects",id),s=>{const d=s.data();if(d)setP(d)},()=>setMsg("تعذر التحديث.")),[id]);
-async function save(e:React.FormEvent<HTMLFormElement>){e.preventDefault();const f=Object.fromEntries(new FormData(e.currentTarget)) as Record<string,string>;
+async function save(e:React.FormEvent<HTMLFormElement>){
+e.preventDefault();
+const form=e.currentTarget;
+const f:Record<string,string>={};
+new FormData(form).forEach((value,key)=>{
+f[key]=String(value);
+});
 if(f.previewUrl&&!f.previewUrl.startsWith("https://"))return setMsg("الرابط لازم يبدأ بـ https://");
 try{await updateDoc(doc(db,"projects",id),{...f,updatedAt:serverTimestamp()});setP({...p,...f});setMsg("تم الحفظ.")}catch{setMsg("لم يتم الحفظ.")}}
 return <main className="mx-auto max-w-2xl space-y-3 p-5"><a className="text-violet" href={admin?"/admin":"/client"}>رجوع</a><h1 className="text-2xl font-bold">{p.name}</h1>
